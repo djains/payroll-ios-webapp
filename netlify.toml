@@ -1,0 +1,10 @@
+[[redirects]]
+  from = "/api/*"
+  to = "https://payroll.coreal.in/api/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

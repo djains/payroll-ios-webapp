@@ -1,8 +1,6 @@
 import { useEffect } from 'react';
 
-export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ||
-  (import.meta.env.DEV ? '' : 'https://payroll.coreal.in');
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 
 export const ANDROID_API_KEY = 'c_iwIXRC1zx-ejzyaazVOTWbx8mlCR9fZRdN7gBoAoc';
 

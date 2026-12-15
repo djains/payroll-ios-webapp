@@ -1,9 +1,0 @@
-{
-  "name": "NG Global Workforce",
-  "short_name": "NG Global",
-  "start_url": "/",
-  "display": "standalone",
-  "background_color": "#FAF8F2",
-  "theme_color": "#C62828",
-  "orientation": "portrait"
-}
