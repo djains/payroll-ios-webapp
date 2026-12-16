@@ -1,16 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { Calendar, Fingerprint, FileQuestion, LogOut } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { LogOut, User as UserIcon } from 'lucide-react';
 import { useAuthStore } from './store/authStore';
 import { LoginPage } from './pages/LoginPage';
 import { PunchPage } from './pages/PunchPage';
-import { CalendarPage } from './pages/CalendarPage';
-import { QueryPage } from './pages/QueryPage';
-
-type TabKey = 'punch' | 'calendar' | 'query';
 
 export const App: React.FC = () => {
   const { user, isRestoring, restore, logout } = useAuthStore();
-  const [tab, setTab] = useState<TabKey>('punch');
 
   useEffect(() => {
     restore();
@@ -28,14 +23,28 @@ export const App: React.FC = () => {
     return <LoginPage />;
   }
 
+  const displayName = user.name || user.username;
+  const subParts = [
+    user.empCode,
+    user.unitName || user.unitCode,
+    user.companyName,
+  ].filter(Boolean);
+
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div>
-          <h2 className="app-header-title">{user.name}</h2>
-          <p className="app-header-sub">
-            {user.empCode} {user.companyName ? `• ${user.companyName}` : ''}
-          </p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+          <div className="user-avatar" aria-hidden="true">
+            <UserIcon size={18} />
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <h2 className="app-header-title" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {displayName}
+            </h2>
+            <p className="app-header-sub" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {subParts.join(' • ')}
+            </p>
+          </div>
         </div>
         <button
           type="button"
@@ -53,6 +62,7 @@ export const App: React.FC = () => {
             fontSize: 12,
             fontWeight: 700,
             cursor: 'pointer',
+            flexShrink: 0,
           }}
         >
           <LogOut size={14} /> Logout
@@ -60,37 +70,8 @@ export const App: React.FC = () => {
       </header>
 
       <main className="app-main">
-        {tab === 'punch' && <PunchPage />}
-        {tab === 'calendar' && <CalendarPage />}
-        {tab === 'query' && <QueryPage />}
+        <PunchPage />
       </main>
-
-      <nav className="bottom-nav">
-        <button
-          type="button"
-          className={`nav-btn ${tab === 'punch' ? 'active' : ''}`}
-          onClick={() => setTab('punch')}
-        >
-          <Fingerprint size={20} />
-          <span>Punch</span>
-        </button>
-        <button
-          type="button"
-          className={`nav-btn ${tab === 'calendar' ? 'active' : ''}`}
-          onClick={() => setTab('calendar')}
-        >
-          <Calendar size={20} />
-          <span>Records</span>
-        </button>
-        <button
-          type="button"
-          className={`nav-btn ${tab === 'query' ? 'active' : ''}`}
-          onClick={() => setTab('query')}
-        >
-          <FileQuestion size={20} />
-          <span>Query</span>
-        </button>
-      </nav>
     </div>
   );
 };

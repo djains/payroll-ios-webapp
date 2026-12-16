@@ -24,8 +24,25 @@ export function getWebDeviceId(): string {
 
 let csrfTokenCache: string | null = null;
 
-async function ensureCsrfToken(): Promise<string | null> {
-  if (csrfTokenCache) return csrfTokenCache;
+function getCookie(name: string): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+export function clearCsrfTokenCache() {
+  csrfTokenCache = null;
+}
+
+async function ensureCsrfToken(forceRefresh = false): Promise<string | null> {
+  if (!forceRefresh) {
+    const cookieToken = getCookie('csrftoken');
+    if (cookieToken) {
+      csrfTokenCache = cookieToken;
+      return cookieToken;
+    }
+    if (csrfTokenCache) return csrfTokenCache;
+  }
   try {
     const res = await fetch(`${API_BASE_URL}/api/auth/csrf/`, {
       method: 'GET',
@@ -33,13 +50,13 @@ async function ensureCsrfToken(): Promise<string | null> {
     });
     if (res.ok) {
       const json = await res.json();
-      csrfTokenCache = json?.csrfToken || null;
+      csrfTokenCache = json?.csrfToken || getCookie('csrftoken') || null;
       return csrfTokenCache;
     }
   } catch {
     // ignore
   }
-  return null;
+  return getCookie('csrftoken');
 }
 
 export async function apiRequest<T = any>(
@@ -48,16 +65,18 @@ export async function apiRequest<T = any>(
     method?: 'GET' | 'POST';
     body?: any;
     extraHeaders?: Record<string, string>;
-  } = {}
+  } = {},
+  _retriedCsrf = false
 ): Promise<ApiResponse<T>> {
   const method = options.method || 'GET';
   const headers: Record<string, string> = {
+    Accept: 'application/json',
     'Content-Type': 'application/json',
     ...(options.extraHeaders || {}),
   };
 
   if (method === 'POST') {
-    const csrf = await ensureCsrfToken();
+    const csrf = await ensureCsrfToken(_retriedCsrf);
     if (csrf) headers['X-CSRFToken'] = csrf;
   }
 
@@ -78,19 +97,40 @@ export async function apiRequest<T = any>(
     }
 
     if (!res.ok) {
+      if (
+        method === 'POST' &&
+        res.status === 403 &&
+        !_retriedCsrf &&
+        typeof text === 'string' &&
+        text.toLowerCase().includes('csrf')
+      ) {
+        clearCsrfTokenCache();
+        return apiRequest<T>(path, options, true);
+      }
+
       const textErr =
         typeof parsed === 'string' && parsed.trim()
-          ? parsed.trim().startsWith('<')
+          ? parsed.trim().startsWith('<') || parsed.includes('Traceback') || parsed.length > 300
             ? res.status === 404
               ? 'Feature not available on server (HTTP 404)'
               : `Server Error (HTTP ${res.status})`
             : parsed
           : null;
+
+      let objErr: string | null = null;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        objErr = parsed.detail || parsed.message || parsed.error || null;
+        if (!objErr) {
+          const fieldErrors = Object.entries(parsed)
+            .map(([field, err]) => `${field}: ${Array.isArray(err) ? err.join(', ') : String(err)}`)
+            .join(', ');
+          if (fieldErrors) objErr = fieldErrors;
+        }
+      }
+
       const errMsg =
         (Array.isArray(parsed) ? parsed.join(', ') : null) ||
-        parsed?.detail ||
-        parsed?.message ||
-        parsed?.error ||
+        objErr ||
         textErr ||
         `HTTP ${res.status}`;
       return { success: false, error: errMsg, statusCode: res.status, data: parsed };
