@@ -14,6 +14,7 @@ import {
   Car,
   AlertTriangle,
   Clock,
+  Coffee,
 } from 'lucide-react';
 import { ANDROID_API_KEY, apiRequest, getWebDeviceId } from '../api/client';
 import { useAuthStore } from '../store/authStore';
@@ -1106,9 +1107,143 @@ export const PunchPage: React.FC = () => {
   const locationReady = coords !== null && accuracyOk && canSatisfyLocation && (isModeBypassed || hasUnitCoords);
   const selfieReady = Boolean(selfieDataUrl && selfieRawBase64);
   const punchReady = locationReady && selfieReady;
+  const [refreshingScreen, setRefreshingScreen] = useState(false);
+  const [onBreak, setOnBreak] = useState(false);
+  const [breakTimeStr, setBreakTimeStr] = useState<string | null>(null);
+  const [breakInTimeStr, setBreakInTimeStr] = useState<string | null>(null);
+  const [breakOutTimeStr, setBreakOutTimeStr] = useState<string | null>(null);
+  const [breakCount, setBreakCount] = useState<number>(0);
+  const [breakStartedAtMs, setBreakStartedAtMs] = useState<number | null>(null);
+  const [breakElapsed, setBreakElapsed] = useState<string>('00:00');
+  const [breakLoading, setBreakLoading] = useState(false);
+
+  useEffect(() => {
+    if (!onBreak || !breakStartedAtMs) {
+      setBreakElapsed('00:00');
+      return;
+    }
+    const updateTimer = () => {
+      const diffSec = Math.max(0, Math.floor((Date.now() - breakStartedAtMs) / 1000));
+      const hrs = Math.floor(diffSec / 3600);
+      const mins = Math.floor((diffSec % 3600) / 60);
+      const secs = diffSec % 60;
+      const mm = String(mins).padStart(2, '0');
+      const ss = String(secs).padStart(2, '0');
+      setBreakElapsed(hrs > 0 ? `${String(hrs).padStart(2, '0')}:${mm}:${ss}` : `${mm}:${ss}`);
+    };
+    updateTimer();
+    const id = window.setInterval(updateTimer, 1000);
+    return () => window.clearInterval(id);
+  }, [onBreak, breakStartedAtMs]);
+
+  const fetchBreakStatus = useCallback(async () => {
+    if (!empCode) return;
+    try {
+      const res = await apiRequest<any>('/api/attendance/break-punch/', {
+        method: 'POST',
+        extraHeaders: { 'X-API-Key': ANDROID_API_KEY },
+        body: {
+          emp_code: empCode,
+          action: 'STATUS',
+          ...(compCode ? { comp_code: compCode } : {}),
+        },
+      });
+      const data = res.data;
+      if (res.success && data) {
+        setOnBreak(Boolean(data.is_on_break));
+        setBreakTimeStr(data.current_break_start || null);
+        const starts = Array.isArray(data.break_start) ? data.break_start : [];
+        const ends = Array.isArray(data.break_end) ? data.break_end : [];
+        const lastStart = starts.length ? starts[starts.length - 1]?.start_time : null;
+        const lastEnd = ends.length ? ends[ends.length - 1]?.end_time : null;
+        setBreakCount(starts.length);
+        setBreakInTimeStr(lastStart || data.current_break_start || null);
+        setBreakOutTimeStr(lastEnd || null);
+        if (data.is_on_break) {
+          const parsed = parseLogTimestamp(data.current_break_start || lastStart, new Date());
+          setBreakStartedAtMs(parsed ? parsed.getTime() : Date.now());
+        } else {
+          setBreakStartedAtMs(null);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, [empCode, compCode]);
+
+  useEffect(() => {
+    fetchBreakStatus();
+  }, [fetchBreakStatus]);
+
+  const handleFullRefresh = useCallback(async () => {
+    setRefreshingScreen(true);
+    try {
+      await Promise.all([fetchUnitAndShift(), fetchTodayPunchStatus(), fetchBreakStatus()]);
+      refreshGpsLocation();
+    } finally {
+      setRefreshingScreen(false);
+    }
+  }, [fetchUnitAndShift, fetchTodayPunchStatus, fetchBreakStatus, refreshGpsLocation]);
+
+  const handleBreak = async (type: 'IN' | 'OUT') => {
+    setFeedback(null);
+    if (!shiftPunchState.hasPunchedIn) {
+      setFeedback({
+        type: 'err',
+        text: 'Please mark Punch IN first before starting a break.',
+      });
+      return;
+    }
+
+    setBreakLoading(true);
+    try {
+      const action = type === 'IN' ? 'BREAK_START' : 'BREAK_END';
+      const res = await apiRequest<any>('/api/attendance/break-punch/', {
+        method: 'POST',
+        extraHeaders: { 'X-API-Key': ANDROID_API_KEY },
+        body: {
+          emp_code: empCode,
+          action,
+          ...(compCode ? { comp_code: compCode } : {}),
+        },
+      });
+      const data = res.data;
+      if (res.success && data?.status !== 'error') {
+        const nowStr = formatTime12h(new Date().toTimeString().slice(0, 5));
+        setOnBreak(typeof data?.is_on_break === 'boolean' ? data.is_on_break : type === 'IN');
+        setBreakTimeStr(data?.current_break_start || nowStr);
+        if (type === 'IN') {
+          setBreakInTimeStr(data?.current_break_start || nowStr);
+          setBreakStartedAtMs(Date.now());
+          setBreakCount((c) => c + 1);
+        } else {
+          setBreakOutTimeStr(nowStr);
+          setBreakStartedAtMs(null);
+        }
+        setFeedback({
+          type: 'ok',
+          text:
+            data?.message ||
+            (type === 'IN' ? `Break IN recorded at ${nowStr}.` : `Break OUT recorded at ${nowStr}.`),
+        });
+      } else {
+        setFeedback({
+          type: 'err',
+          text: data?.message || res.error || 'Could not update break status.',
+        });
+      }
+    } catch (err: any) {
+      setFeedback({
+        type: 'err',
+        text: err?.message || 'Could not reach server for break punch.',
+      });
+    } finally {
+      setBreakLoading(false);
+    }
+  };
 
   return (
-    <div>
+    <div style={{ paddingBottom: 28 }}>
       {/* Today's Shift Status & Site Info */}
       <div className="card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
@@ -1133,7 +1268,16 @@ export const PunchPage: React.FC = () => {
               </div>
             )}
           </div>
-          <div style={{ textAlign: 'right', flexShrink: 0 }}>
+          <div style={{ textAlign: 'right', flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+            <button
+              type="button"
+              className="mini-btn"
+              onClick={handleFullRefresh}
+              disabled={refreshingScreen}
+              title="Refresh screen"
+            >
+              <RefreshCw size={12} /> {refreshingScreen ? 'Refreshing...' : 'Refresh'}
+            </button>
             <span
               className="badge"
               style={{
@@ -1163,21 +1307,88 @@ export const PunchPage: React.FC = () => {
 
         <div
           style={{
-            display: 'flex',
-            gap: 10,
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 8,
             marginTop: 12,
             paddingTop: 10,
             borderTop: '1px solid #F1F5F9',
           }}
         >
-          <div className="time-chip">
+          <div
+            className="time-chip"
+            style={{
+              background: '#F0FDF4',
+              border: '1px solid #BBF7D0',
+              color: '#166534',
+              justifyContent: 'flex-start',
+            }}
+          >
             <LogIn size={13} color="#15803D" />
-            <span>IN: <b>{shiftPunchState.inTimeStr || '--:--'}</b></span>
+            <span>Punch IN: <b>{shiftPunchState.inTimeStr || '--:--'}</b></span>
           </div>
-          <div className="time-chip">
+          <div
+            className="time-chip"
+            style={{
+              background: '#FEF2F2',
+              border: '1px solid #FECACA',
+              color: '#991B1B',
+              justifyContent: 'flex-start',
+            }}
+          >
             <LogOut size={13} color="#C62828" />
-            <span>OUT: <b>{shiftPunchState.outTimeStr || '--:--'}</b></span>
+            <span>Punch OUT: <b>{shiftPunchState.outTimeStr || '--:--'}</b></span>
           </div>
+          <div
+            className="time-chip"
+            style={{
+              background: '#FFFBEB',
+              border: '1px solid #FDE68A',
+              color: '#92400E',
+              justifyContent: 'flex-start',
+            }}
+          >
+            <Coffee size={13} color="#B45309" />
+            <span>Break IN: <b>{breakInTimeStr || '--:--'}</b></span>
+          </div>
+          <div
+            className="time-chip"
+            style={{
+              background: '#EFF6FF',
+              border: '1px solid #BFDBFE',
+              color: '#1E40AF',
+              justifyContent: 'flex-start',
+            }}
+          >
+            <Clock size={13} color="#1D4ED8" />
+            <span>Break OUT: <b>{breakOutTimeStr || '--:--'}</b></span>
+          </div>
+        </div>
+
+        {/* Break Count & Live Break Timer */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginTop: 10,
+            padding: '8px 10px',
+            borderRadius: 10,
+            background: onBreak ? '#FEF3C7' : '#F8FAFC',
+            border: `1px solid ${onBreak ? '#FDE68A' : '#E2E8F0'}`,
+            fontSize: 12,
+            fontWeight: 700,
+            color: onBreak ? '#92400E' : '#475569',
+          }}
+        >
+          <span>Breaks Taken Today: <b>{breakCount}</b></span>
+          {onBreak ? (
+            <span style={{ color: '#B45309', fontVariantNumeric: 'tabular-nums' }}>
+              ⏱ Break Timer: <b>{breakElapsed}</b>
+            </span>
+          ) : (
+            <span style={{ color: '#64748B', fontWeight: 600 }}>Not on break</span>
+          )}
         </div>
       </div>
 
@@ -1467,7 +1678,7 @@ export const PunchPage: React.FC = () => {
       ) : null}
 
       {/* Bottom Punch IN / Punch OUT (Supports Re-Punch OUT like IHMS-M) */}
-      <div style={{ display: 'flex', gap: 10 }}>
+      <div style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
         <button
           type="button"
           className="btn btn-success"
@@ -1494,6 +1705,43 @@ export const PunchPage: React.FC = () => {
             : shiftPunchState.hasPunchedOut
             ? 'RE-PUNCH OUT'
             : 'PUNCH OUT'}
+        </button>
+      </div>
+
+      {/* Break IN / Break OUT */}
+      <div style={{ display: 'flex', gap: 10, marginBottom: 24 }}>
+        <button
+          type="button"
+          className="btn"
+          style={{
+            background: onBreak ? '#FEF3C7' : '#F1F5F9',
+            color: onBreak ? '#B45309' : '#0F172A',
+            border: '1px solid #CBD5E1',
+          }}
+          disabled={breakLoading || !shiftPunchState.hasPunchedIn || onBreak}
+          onClick={() => handleBreak('IN')}
+        >
+          <Coffee size={16} />
+          {breakLoading && !onBreak
+            ? 'Saving...'
+            : onBreak
+            ? `ON BREAK${breakTimeStr ? ` (${breakTimeStr})` : ''}`
+            : 'BREAK IN'}
+        </button>
+
+        <button
+          type="button"
+          className="btn"
+          style={{
+            background: '#F1F5F9',
+            color: '#0F172A',
+            border: '1px solid #CBD5E1',
+          }}
+          disabled={breakLoading || !shiftPunchState.hasPunchedIn || !onBreak}
+          onClick={() => handleBreak('OUT')}
+        >
+          <Clock size={16} />
+          {breakLoading && onBreak ? 'Saving...' : 'BREAK OUT'}
         </button>
       </div>
 

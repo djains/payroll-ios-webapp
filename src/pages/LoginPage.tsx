@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Lock, User, Building2 } from 'lucide-react';
+import { Lock, User, Building2, Eye, EyeOff } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 
 const COMPANIES = [
@@ -14,6 +14,7 @@ export const LoginPage: React.FC = () => {
   const [company, setCompany] = useState(COMPANIES[0].name);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,14 +78,38 @@ export const LoginPage: React.FC = () => {
             <Lock size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
             Password
           </label>
-          <input
-            className="input"
-            type="password"
-            placeholder="Enter password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-          />
+          <div style={{ position: 'relative' }}>
+            <input
+              className="input"
+              style={{ paddingRight: 40 }}
+              type={showPassword ? 'text' : 'password'}
+              placeholder="Enter password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              style={{
+                position: 'absolute',
+                right: 10,
+                top: '50%',
+                transform: 'translateY(-50%)',
+                background: 'none',
+                border: 'none',
+                padding: 4,
+                cursor: 'pointer',
+                color: '#64748B',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </div>
 
           {error ? (
             <div

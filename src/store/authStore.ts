@@ -247,10 +247,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         // Refresh session & resolve real employee name in background
         const me = await apiRequest<any>('/api/auth/me/');
         if (!me.success || !me.data) {
-          if (me.statusCode === 401 || me.statusCode === 403) {
-            localStorage.removeItem(SESSION_KEY);
-            set({ user: null });
-          }
+          // Keep cached user session so transient 401/403 or cross-site cookie issues
+          // do not unexpectedly log the user out on page reload.
           return;
         }
 
