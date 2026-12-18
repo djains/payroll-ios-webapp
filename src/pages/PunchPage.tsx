@@ -15,6 +15,7 @@ import {
   AlertTriangle,
   Clock,
   Coffee,
+  Loader2,
 } from 'lucide-react';
 import { ANDROID_API_KEY, apiRequest, getWebDeviceId } from '../api/client';
 import { useAuthStore } from '../store/authStore';
@@ -345,7 +346,7 @@ export const PunchPage: React.FC = () => {
   const compCode = user?.compCode || '';
 
   const [workMode, setWorkMode] = useState<WorkMode>(() => getPersistedWorkModeForToday(empCode) || 'ONSITE');
-  const [activeTab, setActiveTab] = useState<PunchTab>('map');
+  const [activeTab, setActiveTab] = useState<PunchTab>('face');
 
   // Unit & Shift details
   const [unitLat, setUnitLat] = useState<number>(user?.unitLatitude || 0);
@@ -400,6 +401,105 @@ export const PunchPage: React.FC = () => {
 
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  type PermState = 'unknown' | 'granted' | 'prompt' | 'denied';
+  const [gpsPermission, setGpsPermission] = useState<PermState>('unknown');
+  const [cameraPermission, setCameraPermission] = useState<PermState>('unknown');
+  const [showPermissionModal, setShowPermissionModal] = useState(false);
+  const [requestingPermissions, setRequestingPermissions] = useState(false);
+
+  const checkPermissions = useCallback(async (openModalIfNeeded = false) => {
+    let gpsState: PermState = 'prompt';
+    let camState: PermState = 'prompt';
+
+    if (navigator.permissions?.query) {
+      try {
+        const gRes = await navigator.permissions.query({ name: 'geolocation' });
+        gpsState = gRes.state as PermState;
+        gRes.onchange = () => {
+          setGpsPermission(gRes.state as PermState);
+        };
+      } catch {
+        gpsState = 'prompt';
+      }
+
+      try {
+        const cRes = await navigator.permissions.query({ name: 'camera' as PermissionName });
+        camState = cRes.state as PermState;
+        cRes.onchange = () => {
+          setCameraPermission(cRes.state as PermState);
+        };
+      } catch {
+        camState = 'prompt';
+      }
+    }
+
+    setGpsPermission(gpsState);
+    setCameraPermission(camState);
+
+    if (openModalIfNeeded && (gpsState !== 'granted' || camState !== 'granted')) {
+      setShowPermissionModal(true);
+    }
+    return { gpsState, camState };
+  }, []);
+
+  useEffect(() => {
+    checkPermissions(true);
+  }, [checkPermissions]);
+
+  const requestGpsAndCameraPermissions = async () => {
+    setRequestingPermissions(true);
+    let gpsGranted = gpsPermission === 'granted';
+    let camGranted = cameraPermission === 'granted';
+
+    if (!gpsGranted && navigator.geolocation) {
+      await new Promise<void>((resolve) => {
+        navigator.geolocation.getCurrentPosition(
+          () => {
+            gpsGranted = true;
+            setGpsPermission('granted');
+            resolve();
+          },
+          (err) => {
+            if (err.code === err.PERMISSION_DENIED) {
+              setGpsPermission('denied');
+            }
+            resolve();
+          },
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+        );
+      });
+    }
+
+    if (!camGranted && navigator.mediaDevices?.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user' },
+          audio: false,
+        });
+        stream.getTracks().forEach((t) => t.stop());
+        camGranted = true;
+        setCameraPermission('granted');
+      } catch {
+        setCameraPermission('denied');
+      }
+    }
+
+    setRequestingPermissions(false);
+
+    if (gpsGranted && camGranted) {
+      setShowPermissionModal(false);
+      setFeedback({ type: 'ok', text: 'GPS & Camera permissions enabled!' });
+    }
+  };
+
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => {
+      setFeedback(null);
+    }, feedback.type === 'ok' ? 4000 : 6000);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
 
   // 1. Sync unit coordinates, radius, shift & site details (same sources as IHMS-M)
   const fetchUnitAndShift = useCallback(async () => {
@@ -850,6 +950,7 @@ export const PunchPage: React.FC = () => {
     setSelfieDataUrl(dataUrl);
     setSelfieRawBase64(rawBase64);
     stopCamera();
+    setActiveTab('map');
   };
 
   useEffect(() => {
@@ -859,6 +960,7 @@ export const PunchPage: React.FC = () => {
     return () => {
       stopGpsWatch();
       stopCamera();
+    setActiveTab('map');
     };
   }, [fetchUnitAndShift, fetchTodayPunchStatus, refreshGpsLocation, stopGpsWatch, stopCamera]);
 
@@ -942,6 +1044,14 @@ export const PunchPage: React.FC = () => {
   // 5. Submit Punch IN / OUT (full IHMS-M validation + payload)
   const handlePunch = async (type: 'IN' | 'OUT') => {
     setFeedback(null);
+
+    if (gpsPermission !== 'granted' || cameraPermission !== 'granted') {
+      const { gpsState, camState } = await checkPermissions(false);
+      if (gpsState !== 'granted' || camState !== 'granted') {
+        setShowPermissionModal(true);
+        return;
+      }
+    }
 
     // 0. Shift IN/OUT state checks (IN disabled if already IN; OUT allowed even for RE-PUNCH OUT)
     if (type === 'IN' && shiftPunchState.hasPunchedIn) {
@@ -1440,26 +1550,8 @@ export const PunchPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Verification Switcher: Live Location / Photo Verification */}
+      {/* Verification Switcher: Photo Verification / Live Location */}
       <div className="pill-row" style={{ marginBottom: 12 }}>
-        <button
-          type="button"
-          className={`pill ${activeTab === 'map' ? 'active' : ''}`}
-          onClick={() => setActiveTab('map')}
-          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
-        >
-          <MapPin size={14} />
-          Live Location
-          <span
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: 99,
-              background: locationReady ? '#22C55E' : '#F59E0B',
-              display: 'inline-block',
-            }}
-          />
-        </button>
         <button
           type="button"
           className={`pill ${activeTab === 'face' ? 'active' : ''}`}
@@ -1474,6 +1566,24 @@ export const PunchPage: React.FC = () => {
               height: 8,
               borderRadius: 99,
               background: selfieReady ? '#22C55E' : '#F59E0B',
+              display: 'inline-block',
+            }}
+          />
+        </button>
+        <button
+          type="button"
+          className={`pill ${activeTab === 'map' ? 'active' : ''}`}
+          onClick={() => setActiveTab('map')}
+          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+        >
+          <MapPin size={14} />
+          Live Location
+          <span
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: 99,
+              background: locationReady ? '#22C55E' : '#F59E0B',
               display: 'inline-block',
             }}
           />
@@ -1500,9 +1610,14 @@ export const PunchPage: React.FC = () => {
                 type="button"
                 className="mini-btn"
                 onClick={refreshGpsLocation}
-                disabled={gpsLoading && gpsImproving}
+                disabled={gpsImproving}
+                title="Re-fetch Live GPS Location"
               >
-                <RefreshCw size={12} /> {gpsImproving ? 'Locating...' : 'Refresh GPS'}
+                <RefreshCw
+                  size={12}
+                  style={gpsImproving || gpsLoading ? { animation: 'spin 1s linear infinite' } : undefined}
+                />{' '}
+                {gpsImproving || gpsLoading ? 'Fetching GPS...' : 'Refresh GPS'}
               </button>
             </div>
           </div>
@@ -1663,17 +1778,51 @@ export const PunchPage: React.FC = () => {
 
       {feedback ? (
         <div
+          role="status"
+          aria-live="polite"
           style={{
-            padding: '10px 12px',
+            position: 'fixed',
+            top: 18,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 9999,
+            minWidth: 280,
+            maxWidth: 'calc(100vw - 32px)',
+            padding: '12px 14px',
             borderRadius: 12,
-            marginBottom: 12,
-            background: feedback.type === 'ok' ? '#DCFCE7' : '#FEE2E2',
-            color: feedback.type === 'ok' ? '#15803D' : '#B91C1C',
+            background: feedback.type === 'ok' ? '#15803D' : '#B91C1C',
+            color: '#FFFFFF',
             fontSize: 13,
             fontWeight: 700,
+            boxShadow: '0 10px 25px rgba(15, 23, 42, 0.22)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
           }}
         >
-          {feedback.text}
+          {feedback.type === 'ok' ? (
+            <CheckCircle2 size={18} style={{ flexShrink: 0 }} />
+          ) : (
+            <AlertTriangle size={18} style={{ flexShrink: 0 }} />
+          )}
+          <span style={{ flex: 1 }}>{feedback.text}</span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            aria-label="Dismiss notification"
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: '#FFFFFF',
+              cursor: 'pointer',
+              padding: 2,
+              display: 'flex',
+              alignItems: 'center',
+              opacity: 0.85,
+            }}
+          >
+            <X size={16} />
+          </button>
         </div>
       ) : null}
 
@@ -1685,7 +1834,11 @@ export const PunchPage: React.FC = () => {
           disabled={submitting || shiftPunchState.hasPunchedIn}
           onClick={() => handlePunch('IN')}
         >
-          <LogIn size={16} />
+          {submitting && !shiftPunchState.hasPunchedIn ? (
+            <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} />
+          ) : (
+            <LogIn size={16} />
+          )}
           {submitting && !shiftPunchState.hasPunchedIn
             ? 'Saving...'
             : shiftPunchState.hasPunchedIn
@@ -1699,7 +1852,11 @@ export const PunchPage: React.FC = () => {
           disabled={submitting || !shiftPunchState.hasPunchedIn}
           onClick={() => handlePunch('OUT')}
         >
-          <LogOut size={16} />
+          {submitting && shiftPunchState.hasPunchedIn ? (
+            <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} />
+          ) : (
+            <LogOut size={16} />
+          )}
           {submitting && shiftPunchState.hasPunchedIn
             ? 'Saving...'
             : shiftPunchState.hasPunchedOut
@@ -1721,7 +1878,11 @@ export const PunchPage: React.FC = () => {
           disabled={breakLoading || !shiftPunchState.hasPunchedIn || onBreak}
           onClick={() => handleBreak('IN')}
         >
-          <Coffee size={16} />
+          {breakLoading && !onBreak ? (
+            <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} />
+          ) : (
+            <Coffee size={16} />
+          )}
           {breakLoading && !onBreak
             ? 'Saving...'
             : onBreak
@@ -1740,7 +1901,11 @@ export const PunchPage: React.FC = () => {
           disabled={breakLoading || !shiftPunchState.hasPunchedIn || !onBreak}
           onClick={() => handleBreak('OUT')}
         >
-          <Clock size={16} />
+          {breakLoading && onBreak ? (
+            <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} />
+          ) : (
+            <Clock size={16} />
+          )}
           {breakLoading && onBreak ? 'Saving...' : 'BREAK OUT'}
         </button>
       </div>
@@ -1760,11 +1925,18 @@ export const PunchPage: React.FC = () => {
               className="mini-btn"
               onClick={() => setIsMapModalOpen(false)}
               aria-label="Close Map"
+              style={{
+                flexShrink: 0,
+                background: '#FEE2E2',
+                color: '#B91C1C',
+                borderColor: '#FECACA',
+                fontWeight: 700,
+              }}
             >
               <X size={16} /> Close
             </button>
           </div>
-          <div style={{ flex: 1 }}>
+          <div style={{ flex: 1, minHeight: 0, position: 'relative', zIndex: 1 }}>
             <iframe
               ref={modalMapRef}
               title="Fullscreen Geofence Map"
@@ -1796,9 +1968,160 @@ export const PunchPage: React.FC = () => {
                 GPS: {coords ? `${coords.lat.toFixed(5)}, ${coords.lon.toFixed(5)}` : '--'}
               </div>
             </div>
-            <button type="button" className="mini-btn" onClick={refreshGpsLocation}>
-              <RefreshCw size={13} /> Recenter
+            <button
+              type="button"
+              className="mini-btn"
+              onClick={refreshGpsLocation}
+              disabled={gpsImproving}
+              title="Re-fetch Live GPS Location"
+            >
+              <RefreshCw
+                size={13}
+                style={gpsImproving || gpsLoading ? { animation: 'spin 1s linear infinite' } : undefined}
+              />{' '}
+              {gpsImproving || gpsLoading ? 'Fetching GPS...' : 'Refresh GPS'}
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* GPS & Camera Permission Modal */}
+      {showPermissionModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9998,
+            background: 'rgba(15, 23, 42, 0.6)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 400,
+              background: '#FFFFFF',
+              borderRadius: 18,
+              padding: 20,
+              boxShadow: '0 20px 45px rgba(15, 23, 42, 0.25)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+              <div style={{ fontWeight: 800, fontSize: 16, color: '#0F172A' }}>
+                Allow GPS &amp; Camera
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPermissionModal(false)}
+                aria-label="Close Permission Modal"
+                style={{
+                  background: '#F1F5F9',
+                  border: 'none',
+                  borderRadius: 8,
+                  width: 30,
+                  height: 30,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  color: '#475569',
+                }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <p style={{ fontSize: 13, color: '#475569', marginBottom: 14, lineHeight: 1.45 }}>
+              Attendance punch ke liye <strong>Location (GPS)</strong> aur <strong>Camera (Selfie)</strong> permission allow karna zaroori hai.
+            </p>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 16 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '10px 12px',
+                  borderRadius: 12,
+                  background: gpsPermission === 'granted' ? '#DCFCE7' : gpsPermission === 'denied' ? '#FEE2E2' : '#FEF3C7',
+                  color: gpsPermission === 'granted' ? '#15803D' : gpsPermission === 'denied' ? '#B91C1C' : '#B45309',
+                  fontSize: 13,
+                  fontWeight: 700,
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <MapPin size={16} /> Location (GPS)
+                </span>
+                <span>
+                  {gpsPermission === 'granted'
+                    ? 'Allowed'
+                    : gpsPermission === 'denied'
+                    ? 'Blocked (Enable in Browser)'
+                    : 'Required'}
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '10px 12px',
+                  borderRadius: 12,
+                  background: cameraPermission === 'granted' ? '#DCFCE7' : cameraPermission === 'denied' ? '#FEE2E2' : '#FEF3C7',
+                  color: cameraPermission === 'granted' ? '#15803D' : cameraPermission === 'denied' ? '#B91C1C' : '#B45309',
+                  fontSize: 13,
+                  fontWeight: 700,
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Camera size={16} /> Camera (Selfie)
+                </span>
+                <span>
+                  {cameraPermission === 'granted'
+                    ? 'Allowed'
+                    : cameraPermission === 'denied'
+                    ? 'Blocked (Enable in Browser)'
+                    : 'Required'}
+                </span>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                type="button"
+                className="btn"
+                style={{
+                  flex: 1,
+                  background: '#F1F5F9',
+                  color: '#475569',
+                  border: '1px solid #CBD5E1',
+                }}
+                onClick={() => setShowPermissionModal(false)}
+                disabled={requestingPermissions}
+              >
+                Later
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ flex: 2 }}
+                onClick={requestGpsAndCameraPermissions}
+                disabled={requestingPermissions}
+              >
+                {requestingPermissions ? (
+                  <>
+                    <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> Allowing...
+                  </>
+                ) : (
+                  'Allow GPS & Camera'
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}

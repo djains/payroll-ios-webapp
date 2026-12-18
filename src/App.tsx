@@ -1,11 +1,23 @@
-import React, { useEffect } from 'react';
-import { LogOut, User as UserIcon } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Loader2, LogOut, User as UserIcon, X } from 'lucide-react';
 import { useAuthStore } from './store/authStore';
 import { LoginPage } from './pages/LoginPage';
 import { PunchPage } from './pages/PunchPage';
 
 export const App: React.FC = () => {
   const { user, isRestoring, restore, logout } = useAuthStore();
+  const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const handleConfirmLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await logout();
+    } finally {
+      setLoggingOut(false);
+      setShowLogoutModal(false);
+    }
+  };
 
   useEffect(() => {
     restore();
@@ -48,7 +60,7 @@ export const App: React.FC = () => {
         </div>
         <button
           type="button"
-          onClick={logout}
+          onClick={() => setShowLogoutModal(true)}
           title="Sign Out"
           style={{
             display: 'inline-flex',
@@ -72,6 +84,99 @@ export const App: React.FC = () => {
       <main className="app-main">
         <PunchPage />
       </main>
+
+      {showLogoutModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9999,
+            background: 'rgba(15, 23, 42, 0.6)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 380,
+              background: '#FFFFFF',
+              borderRadius: 18,
+              padding: 20,
+              boxShadow: '0 20px 45px rgba(15, 23, 42, 0.25)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800, fontSize: 16, color: '#0F172A' }}>
+                <LogOut size={18} color="#C62828" /> Confirm Sign Out
+              </div>
+              <button
+                type="button"
+                onClick={() => !loggingOut && setShowLogoutModal(false)}
+                aria-label="Close Sign Out Modal"
+                style={{
+                  background: '#F1F5F9',
+                  border: 'none',
+                  borderRadius: 8,
+                  width: 30,
+                  height: 30,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  color: '#475569',
+                }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <p style={{ fontSize: 13.5, color: '#475569', marginBottom: 18, lineHeight: 1.45 }}>
+              Kya aap sure hain ki aap <strong>{displayName}</strong> account se sign out karna chahte hain?
+            </p>
+
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                type="button"
+                className="btn"
+                style={{
+                  flex: 1,
+                  background: '#F1F5F9',
+                  color: '#475569',
+                  border: '1px solid #CBD5E1',
+                }}
+                onClick={() => setShowLogoutModal(false)}
+                disabled={loggingOut}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn"
+                style={{
+                  flex: 1,
+                  background: '#DC2626',
+                  color: '#FFFFFF',
+                  border: 'none',
+                }}
+                onClick={handleConfirmLogout}
+                disabled={loggingOut}
+              >
+                {loggingOut ? (
+                  <>
+                    <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> Signing out...
+                  </>
+                ) : (
+                  'Sign Out'
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
