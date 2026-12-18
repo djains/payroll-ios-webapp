@@ -746,6 +746,8 @@ export const PunchPage: React.FC = () => {
               ? 'WFH'
               : rawAddr.startsWith('[OFFSITE]')
               ? 'OFFSITE'
+              : rawAddr.startsWith('[ONSITE]')
+              ? 'ONSITE'
               : persistedMode || 'ONSITE';
             setWorkMode(resolvedMode);
             persistWorkModeForToday(resolvedMode, empCode);
