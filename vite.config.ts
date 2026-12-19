@@ -15,6 +15,11 @@ export default defineConfig({
           Origin: 'https://payroll.coreal.in',
         },
       },
+      '/media': {
+        target: 'https://payroll.coreal.in',
+        changeOrigin: true,
+        secure: true,
+      },
     },
   },
 });

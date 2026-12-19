@@ -5,6 +5,12 @@
   force = true
 
 [[redirects]]
+  from = "/media/*"
+  to = "https://payroll.coreal.in/media/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/*"
   to = "/index.html"
   status = 200

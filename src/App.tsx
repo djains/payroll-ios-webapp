@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Loader2, LogOut, User as UserIcon, X } from 'lucide-react';
+import { Calendar, Fingerprint, Loader2, LogOut, User as UserIcon, X } from 'lucide-react';
 import { useAuthStore } from './store/authStore';
 import { LoginPage } from './pages/LoginPage';
 import { PunchPage } from './pages/PunchPage';
+import { CalendarPage } from './pages/CalendarPage';
 
 export const App: React.FC = () => {
   const { user, isRestoring, restore, logout } = useAuthStore();
+  const [activeTab, setActiveTab] = useState<'punch' | 'calendar'>('punch');
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -82,8 +84,27 @@ export const App: React.FC = () => {
       </header>
 
       <main className="app-main">
-        <PunchPage />
+        {activeTab === 'punch' ? <PunchPage /> : <CalendarPage />}
       </main>
+
+      <nav className="bottom-nav" aria-label="Bottom Navigation">
+        <button
+          type="button"
+          className={`nav-btn${activeTab === 'punch' ? ' active' : ''}`}
+          onClick={() => setActiveTab('punch')}
+        >
+          <Fingerprint size={20} />
+          <span>Punch</span>
+        </button>
+        <button
+          type="button"
+          className={`nav-btn${activeTab === 'calendar' ? ' active' : ''}`}
+          onClick={() => setActiveTab('calendar')}
+        >
+          <Calendar size={20} />
+          <span>Calendar</span>
+        </button>
+      </nav>
 
       {showLogoutModal && (
         <div
