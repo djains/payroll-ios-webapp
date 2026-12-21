@@ -881,6 +881,13 @@ export const PunchPage: React.FC = () => {
       }
     };
 
+    // Kickstart high-accuracy GPS immediately in parallel with watchPosition
+    navigator.geolocation.getCurrentPosition(acceptPosition, () => {}, {
+      enableHighAccuracy: true,
+      timeout: 10000,
+      maximumAge: 0,
+    });
+
     gpsWatchRef.current = navigator.geolocation.watchPosition(acceptPosition, handleErr, {
       enableHighAccuracy: true,
       timeout: PUNCH_GPS_MAX_WAIT_MS,
@@ -918,7 +925,11 @@ export const PunchPage: React.FC = () => {
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 540 } },
+        video: {
+          facingMode: 'user',
+          width: { ideal: 1280 },
+          height: { ideal: 960 },
+        },
         audio: false,
       });
       streamRef.current = stream;
@@ -940,14 +951,14 @@ export const PunchPage: React.FC = () => {
     const canvas = document.createElement('canvas');
     const vw = video.videoWidth || 640;
     const vh = video.videoHeight || 480;
-    const maxDim = 1024;
+    const maxDim = 1280;
     const scale = Math.min(1, maxDim / Math.max(vw, vh));
     canvas.width = Math.round(vw * scale);
     canvas.height = Math.round(vh * scale);
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.65);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
     const rawBase64 = dataUrl.replace(/^data:image\/[^;]+;base64,/, '');
     setSelfieDataUrl(dataUrl);
     setSelfieRawBase64(rawBase64);
@@ -1710,6 +1721,10 @@ export const PunchPage: React.FC = () => {
           </div>
 
           <div className="camera-box">
+            <div className={`face-corner tl ${selfieDataUrl ? 'ok' : ''}`} />
+            <div className={`face-corner tr ${selfieDataUrl ? 'ok' : ''}`} />
+            <div className={`face-corner bl ${selfieDataUrl ? 'ok' : ''}`} />
+            <div className={`face-corner br ${selfieDataUrl ? 'ok' : ''}`} />
             {selfieDataUrl ? (
               <>
                 <img src={selfieDataUrl} alt="Captured selfie" />
